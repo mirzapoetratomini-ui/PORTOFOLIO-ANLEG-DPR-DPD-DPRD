@@ -1,0 +1,6 @@
+{
+  "name": "Portal Anggota Dewan",
+  "description": "Website portofolio publik dan dashboard internal pengelolaan daerah pemilihan, aspirasi warga, relawan, jadwal reses, dan kelompok penerima bantuan.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

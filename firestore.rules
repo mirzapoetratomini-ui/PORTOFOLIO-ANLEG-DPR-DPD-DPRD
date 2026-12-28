@@ -1,0 +1,445 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Default-deny catch-all safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global hardened helper primitives
+    // -------------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerified() && request.auth.token.email == 'mirza.613@guru.sma.belajar.id';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() ||
+        (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function hasStaffProfile() {
+      return isVerified() &&
+        exists(/databases/$(database)/documents/staff_users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/staff_users/$(request.auth.uid)).data.active == true;
+    }
+
+    function staffRole() {
+      return get(/databases/$(database)/documents/staff_users/$(request.auth.uid)).data.role;
+    }
+
+    function staffRegionIds() {
+      return get(/databases/$(database)/documents/staff_users/$(request.auth.uid)).data.regionIds;
+    }
+
+    function isStaff() {
+      return isAdmin() || hasStaffProfile();
+    }
+
+    function isMemberOrAdmin() {
+      return isAdmin() || (hasStaffProfile() && staffRole() == 'anggota_dewan');
+    }
+
+    function isExpertOrAdmin() {
+      return isAdmin() || (hasStaffProfile() && staffRole() == 'tenaga_ahli');
+    }
+
+    function canViewAssistance() {
+      return isAdmin() || (hasStaffProfile() && staffRole() in ['anggota_dewan', 'tenaga_ahli']);
+    }
+
+    function canAccessRegion(regionId) {
+      return isAdmin() ||
+        (hasStaffProfile() && (
+          staffRole() in ['anggota_dewan', 'tenaga_ahli'] ||
+          (staffRole() in ['koordinator_wilayah', 'relawan_lapangan'] && regionId in staffRegionIds())
+        ));
+    }
+
+    function isShortString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidAspirationStatus(s) {
+      return s in ['Masuk', 'Verifikasi', 'Survei', 'Diusulkan', 'Disetujui', 'Ditolak', 'Direalisasikan', 'Selesai'];
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity validation blueprints (called on both create and update)
+    // -------------------------------------------------------------------------
+    function isValidSiteConfig(data) {
+      return data.keys().hasAll(['memberName', 'brandWordmark', 'councilLevel', 'constituencyName']) &&
+        data.keys().hasOnly([
+          'memberName', 'brandWordmark', 'councilLevel', 'factionOrParty',
+          'commission', 'constituencyName', 'termPeriod', 'shortBio',
+          'fullBio', 'officeAddress', 'email', 'phone', 'whatsapp', 'updatedAt'
+        ]) &&
+        isShortString(data.memberName, 2, 120) &&
+        isShortString(data.brandWordmark, 2, 60) &&
+        data.councilLevel in ['DPRD Kab/Kota', 'DPRD Provinsi', 'DPR RI', 'DPD RI'] &&
+        isShortString(data.constituencyName, 2, 120);
+    }
+
+    function isValidStaffUser(data) {
+      return data.keys().hasAll(['uid', 'name', 'email', 'role', 'active']) &&
+        data.keys().hasOnly(['uid', 'name', 'email', 'role', 'regionIds', 'twoFactorEnabled', 'active', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        isShortString(data.name, 2, 120) &&
+        isShortString(data.email, 5, 160) &&
+        data.role in ['anggota_dewan', 'admin', 'tenaga_ahli', 'koordinator_wilayah', 'relawan_lapangan'] &&
+        data.active is bool &&
+        (!('regionIds' in data) || (data.regionIds is list && data.regionIds.size() <= 30));
+    }
+
+    function isValidRegion(data) {
+      return data.keys().hasAll(['code', 'name', 'kind', 'lat', 'lng']) &&
+        data.keys().hasOnly([
+          'code', 'name', 'kind', 'parentId', 'lat', 'lng',
+          'aspirationCount', 'realizedCount', 'programCount', 'visitCount'
+        ]) &&
+        isShortString(data.code, 2, 32) &&
+        isShortString(data.name, 2, 120) &&
+        data.kind in ['kabupaten', 'kota', 'kecamatan', 'desa'] &&
+        data.lat is number && data.lng is number &&
+        (!('parentId' in data) || data.parentId == null || isShortString(data.parentId, 0, 128));
+    }
+
+    function isValidVisit(data) {
+      return data.keys().hasAll(['regionId', 'date', 'kind', 'location', 'attendeesCount', 'createdByUid']) &&
+        data.keys().hasOnly(['regionId', 'regionName', 'date', 'kind', 'location', 'report', 'attendeesCount', 'createdByUid', 'createdAt']) &&
+        isShortString(data.regionId, 1, 128) &&
+        isShortString(data.date, 4, 32) &&
+        data.kind in ['Reses', 'Kunjungan Kerja', 'Serap Aspirasi', 'Monitoring Program'] &&
+        isShortString(data.location, 2, 200) &&
+        data.attendeesCount is number && data.attendeesCount >= 0 && data.attendeesCount <= 100000 &&
+        isValidId(data.createdByUid) &&
+        (!('report' in data) || isShortString(data.report, 0, 3000));
+    }
+
+    function isValidSchedule(data) {
+      return data.keys().hasAll(['title', 'date', 'timeRange', 'regionName', 'venue', 'status']) &&
+        data.keys().hasOnly(['title', 'date', 'timeRange', 'regionId', 'regionName', 'venue', 'status']) &&
+        isShortString(data.title, 3, 160) &&
+        isShortString(data.date, 4, 32) &&
+        isShortString(data.timeRange, 2, 60) &&
+        isShortString(data.regionName, 2, 120) &&
+        isShortString(data.venue, 2, 200) &&
+        data.status in ['Terjadwal', 'Berlangsung', 'Selesai'];
+    }
+
+    function isValidAspiration(data) {
+      return data.keys().hasAll([
+          'ticketNumber', 'verifyCode', 'reporterName', 'reporterContact',
+          'regionId', 'category', 'title', 'description', 'status', 'priority'
+        ]) &&
+        data.keys().hasOnly([
+          'ticketNumber', 'verifyCode', 'reporterName', 'reporterContact',
+          'regionId', 'regionName', 'category', 'title', 'description',
+          'status', 'priority', 'estimatedBudget', 'assigneeName',
+          'source', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ticketNumber is string && data.ticketNumber.matches('^ASP-\\d{4}-\\d{4}$') &&
+        data.verifyCode is string && data.verifyCode.matches('^[A-Z0-9]{6}$') &&
+        isShortString(data.reporterName, 2, 120) &&
+        isShortString(data.reporterContact, 5, 120) &&
+        isShortString(data.regionId, 1, 128) &&
+        data.category in ['Infrastruktur & Irigasi', 'Pendidikan', 'Kesehatan', 'UMKM & Koperasi', 'Pertanian', 'Sosial & Lingkungan'] &&
+        isShortString(data.title, 4, 160) &&
+        isShortString(data.description, 10, 3000) &&
+        isValidAspirationStatus(data.status) &&
+        data.priority in ['Rendah', 'Sedang', 'Tinggi', 'Mendesak'] &&
+        (!('estimatedBudget' in data) || (data.estimatedBudget is number && data.estimatedBudget >= 0));
+    }
+
+    function isValidTicketLookup(data) {
+      return data.keys().hasAll(['ticketNumber', 'category', 'regionName', 'title', 'status', 'lastNote', 'updatedAt']) &&
+        data.keys().hasOnly(['ticketNumber', 'category', 'regionName', 'title', 'status', 'lastNote', 'updatedAt']) &&
+        data.ticketNumber is string && data.ticketNumber.matches('^ASP-\\d{4}-\\d{4}$') &&
+        isShortString(data.category, 2, 80) &&
+        isShortString(data.regionName, 2, 120) &&
+        isShortString(data.title, 4, 160) &&
+        isValidAspirationStatus(data.status) &&
+        isShortString(data.lastNote, 1, 500) &&
+        isShortString(data.updatedAt, 4, 40);
+    }
+
+    function isValidAspirationLog(data) {
+      return data.keys().hasAll(['aspirationId', 'oldStatus', 'newStatus', 'note', 'actorName']) &&
+        data.keys().hasOnly(['aspirationId', 'ticketNumber', 'oldStatus', 'newStatus', 'note', 'actorUid', 'actorName', 'createdAt']) &&
+        isShortString(data.aspirationId, 1, 128) &&
+        isShortString(data.oldStatus, 1, 40) &&
+        isValidAspirationStatus(data.newStatus) &&
+        isShortString(data.note, 2, 600) &&
+        isShortString(data.actorName, 2, 120);
+    }
+
+    // Volunteers deliberately exclude any groupId/assistanceId/beneficiary reference
+    function isValidVolunteer(data) {
+      return data.keys().hasAll(['name', 'contact', 'regionId', 'roleTitle', 'skills', 'status']) &&
+        data.keys().hasOnly(['name', 'contact', 'regionId', 'regionName', 'roleTitle', 'skills', 'status', 'approvedAt', 'createdAt']) &&
+        isShortString(data.name, 2, 120) &&
+        isShortString(data.contact, 5, 120) &&
+        isShortString(data.regionId, 1, 128) &&
+        isShortString(data.roleTitle, 2, 80) &&
+        isShortString(data.skills, 2, 200) &&
+        data.status in ['Menunggu', 'Disetujui', 'Nonaktif'];
+    }
+
+    function isValidGroup(data) {
+      return data.keys().hasAll(['name', 'kind', 'leaderName', 'regionId', 'legalityNumber']) &&
+        data.keys().hasOnly(['name', 'kind', 'leaderName', 'regionId', 'regionName', 'legalityNumber', 'memberCount', 'createdAt']) &&
+        isShortString(data.name, 2, 160) &&
+        data.kind in ['Kelompok Tani', 'UMKM', 'Koperasi', 'Majelis/Komunitas', 'Karang Taruna', 'Pendidikan'] &&
+        isShortString(data.leaderName, 2, 120) &&
+        isShortString(data.regionId, 1, 128) &&
+        isShortString(data.legalityNumber, 2, 100);
+    }
+
+    function isValidGroupMember(data) {
+      return data.keys().hasAll(['name', 'nikMasked', 'nikCiphertext']) &&
+        data.keys().hasOnly(['name', 'nikMasked', 'nikCiphertext', 'roleInGroup', 'createdAt']) &&
+        isShortString(data.name, 2, 120) &&
+        isShortString(data.nikMasked, 8, 32) &&
+        isShortString(data.nikCiphertext, 8, 256);
+    }
+
+    function isValidProgram(data) {
+      return data.keys().hasAll(['name', 'budgetSource', 'year', 'agency']) &&
+        data.keys().hasOnly(['name', 'budgetSource', 'year', 'agency', 'allocatedBudget']) &&
+        isShortString(data.name, 2, 160) &&
+        data.budgetSource in ['APBN', 'APBD Provinsi', 'APBD Kab/Kota', 'CSR/Mitra', 'Swadaya'] &&
+        data.year is number && data.year >= 2020 && data.year <= 2035 &&
+        isShortString(data.agency, 2, 160);
+    }
+
+    function isValidAssistance(data) {
+      return data.keys().hasAll(['groupId', 'programId', 'valueAmount', 'status']) &&
+        data.keys().hasOnly([
+          'groupId', 'groupName', 'programId', 'programName', 'aspirationId',
+          'regionId', 'valueAmount', 'status', 'handoverDate', 'evidenceKey', 'createdAt'
+        ]) &&
+        isShortString(data.groupId, 1, 128) &&
+        isShortString(data.programId, 1, 128) &&
+        data.valueAmount is number && data.valueAmount >= 0 &&
+        data.status in ['Direncanakan', 'Diverifikasi', 'Disalurkan', 'Selesai'];
+    }
+
+    function isValidPost(data) {
+      return data.keys().hasAll(['title', 'slug', 'excerpt', 'body', 'kind', 'published']) &&
+        data.keys().hasOnly(['title', 'slug', 'excerpt', 'body', 'kind', 'imageUrl', 'published', 'publishedAt', 'regionName']) &&
+        isShortString(data.title, 3, 200) &&
+        isShortString(data.slug, 3, 180) &&
+        isShortString(data.excerpt, 10, 400) &&
+        isShortString(data.body, 10, 6000) &&
+        data.kind in ['Berita', 'Galeri', 'Opini'] &&
+        data.published is bool;
+    }
+
+    function isValidPromise(data) {
+      return data.keys().hasAll(['sector', 'title', 'target', 'progressPercent', 'status']) &&
+        data.keys().hasOnly(['sector', 'title', 'target', 'realization', 'progressPercent', 'status']) &&
+        isShortString(data.sector, 2, 80) &&
+        isShortString(data.title, 3, 160) &&
+        isShortString(data.target, 3, 200) &&
+        data.progressPercent is number && data.progressPercent >= 0 && data.progressPercent <= 100 &&
+        data.status in ['Dalam Proses', 'Berjalan', 'Tercapai'];
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['userId', 'userName', 'action', 'objectType', 'summary']) &&
+        data.keys().hasOnly(['userId', 'userName', 'action', 'objectType', 'objectId', 'summary', 'createdAt']) &&
+        isValidId(data.userId) &&
+        isShortString(data.userName, 2, 120) &&
+        isShortString(data.action, 2, 80) &&
+        isShortString(data.objectType, 2, 80) &&
+        isShortString(data.summary, 3, 300);
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection rules
+    // -------------------------------------------------------------------------
+    match /test/connection {
+      allow get: if true;
+    }
+
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isAdmin() || (isSignedIn() && request.auth.uid == uid));
+      allow list: if isAdmin();
+      allow create, update, delete: if isValidId(uid) && isAdmin();
+    }
+
+    match /site_config/{configId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(configId) && isAdmin() &&
+        (configId == 'seed_status' || isValidSiteConfig(incoming()));
+      allow delete: if false;
+    }
+
+    match /staff_users/{uid} {
+      allow get: if isValidId(uid) && (isAdmin() || isMemberOrAdmin() || (isSignedIn() && request.auth.uid == uid));
+      allow list: if isMemberOrAdmin();
+      allow create, update: if isValidId(uid) && isAdmin() && isValidStaffUser(incoming()) && incoming().uid == uid;
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    match /regions/{regionId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(regionId) && isAdmin() && isValidRegion(incoming());
+      allow delete: if isValidId(regionId) && isAdmin();
+    }
+
+    match /public_schedules/{scheduleId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(scheduleId) && isAdmin() && isValidSchedule(incoming());
+      allow delete: if isValidId(scheduleId) && isAdmin();
+    }
+
+    match /promises/{promiseId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(promiseId) && isAdmin() && isValidPromise(incoming());
+      allow delete: if isValidId(promiseId) && isAdmin();
+    }
+
+    match /posts/{postId} {
+      allow get: if isValidId(postId) && (existing().published == true || isStaff());
+      allow list: if existing().published == true || isStaff();
+      allow create, update: if isValidId(postId) && isAdmin() && isValidPost(incoming());
+      allow delete: if isValidId(postId) && isAdmin();
+    }
+
+    match /visits/{visitId} {
+      allow get: if isValidId(visitId) && isStaff() && canAccessRegion(existing().regionId);
+      allow list: if isStaff() && (
+        isAdmin() ||
+        staffRole() in ['anggota_dewan', 'tenaga_ahli'] ||
+        resource.data.regionId in staffRegionIds()
+      );
+      allow create: if isValidId(visitId) && isStaff() && isValidVisit(incoming()) &&
+        incoming().createdByUid == request.auth.uid &&
+        canAccessRegion(incoming().regionId);
+      allow update: if isValidId(visitId) && isAdmin() && isValidVisit(incoming());
+      allow delete: if isValidId(visitId) && isAdmin();
+    }
+
+    match /aspirations/{aspirationId} {
+      allow get: if isValidId(aspirationId) && isStaff() && canAccessRegion(existing().regionId);
+      allow list: if isStaff() && (
+        isAdmin() ||
+        staffRole() in ['anggota_dewan', 'tenaga_ahli'] ||
+        resource.data.regionId in staffRegionIds()
+      );
+      // Public citizen submission OR staff entry; always starts at 'Masuk' unless Admin
+      allow create: if isValidId(aspirationId) && isValidAspiration(incoming()) && (
+        isAdmin() ||
+        incoming().status == 'Masuk'
+      );
+      // Tiered updates with strict affectedKeys and terminal state locking
+      allow update: if isValidId(aspirationId) && isStaff() && isValidAspiration(incoming()) && (
+        isAdmin() ||
+        (
+          existing().status != 'Selesai' &&
+          incoming().ticketNumber == existing().ticketNumber &&
+          incoming().verifyCode == existing().verifyCode &&
+          (isExpertOrAdmin() || (hasStaffProfile() && staffRole() == 'koordinator_wilayah' && existing().regionId in staffRegionIds())) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'priority', 'estimatedBudget', 'assigneeName', 'updatedAt'])
+        )
+      );
+      allow delete: if isValidId(aspirationId) && isAdmin();
+    }
+
+    // Public ticket status lookup: get exact document only (ticketNumber--verifyCode), never list!
+    match /ticket_lookups/{lookupKey} {
+      allow get: if isValidId(lookupKey);
+      allow list: if false;
+      allow create: if isValidId(lookupKey) && isValidTicketLookup(incoming()) && (
+        isAdmin() || incoming().status == 'Masuk'
+      );
+      allow update: if isValidId(lookupKey) && isStaff() && isValidTicketLookup(incoming()) && (
+        isAdmin() || isExpertOrAdmin() || (hasStaffProfile() && staffRole() == 'koordinator_wilayah')
+      );
+      allow delete: if isValidId(lookupKey) && isAdmin();
+    }
+
+    match /aspiration_logs/{logId} {
+      allow get, list: if isStaff();
+      allow create: if isValidId(logId) && isValidAspirationLog(incoming()) && (
+        isStaff() || incoming().newStatus == 'Masuk'
+      );
+      allow update, delete: if false;
+    }
+
+    match /volunteers/{volunteerId} {
+      allow get: if isValidId(volunteerId) && isStaff() && canAccessRegion(existing().regionId);
+      allow list: if isStaff() && (
+        isAdmin() ||
+        staffRole() in ['anggota_dewan', 'tenaga_ahli'] ||
+        resource.data.regionId in staffRegionIds()
+      );
+      // Public registration always starts as 'Menunggu'
+      allow create: if isValidId(volunteerId) && isValidVolunteer(incoming()) && (
+        isAdmin() || incoming().status == 'Menunggu'
+      );
+      allow update: if isValidId(volunteerId) && isValidVolunteer(incoming()) && (
+        isAdmin() ||
+        (hasStaffProfile() && staffRole() == 'koordinator_wilayah' && existing().regionId in staffRegionIds() &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approvedAt', 'roleTitle']))
+      );
+      allow delete: if isValidId(volunteerId) && isAdmin();
+    }
+
+    match /groups/{groupId} {
+      allow get: if isValidId(groupId) && canViewAssistance();
+      allow list: if canViewAssistance();
+      allow create, update: if isValidId(groupId) && isExpertOrAdmin() && isValidGroup(incoming());
+      allow delete: if isValidId(groupId) && isAdmin();
+
+      match /members/{memberId} {
+        allow get: if isValidId(groupId) && isValidId(memberId) && canViewAssistance();
+        allow list: if isValidId(groupId) && canViewAssistance();
+        allow create, update: if isValidId(groupId) && isValidId(memberId) && isExpertOrAdmin() && isValidGroupMember(incoming());
+        allow delete: if isValidId(groupId) && isValidId(memberId) && isAdmin();
+      }
+    }
+
+    match /programs/{programId} {
+      allow get, list: if isStaff();
+      allow create, update: if isValidId(programId) && isExpertOrAdmin() && isValidProgram(incoming());
+      allow delete: if isValidId(programId) && isAdmin();
+    }
+
+    match /assistances/{assistanceId} {
+      allow get: if isValidId(assistanceId) && canViewAssistance();
+      allow list: if canViewAssistance();
+      allow create, update: if isValidId(assistanceId) && isExpertOrAdmin() && isValidAssistance(incoming());
+      allow delete: if isValidId(assistanceId) && isAdmin();
+    }
+
+    match /audit_logs/{logId} {
+      allow get, list: if isMemberOrAdmin();
+      allow create: if isValidId(logId) && isStaff() && isValidAuditLog(incoming()) &&
+        incoming().userId == request.auth.uid;
+      allow update, delete: if false;
+    }
+  }
+}

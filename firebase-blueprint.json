@@ -1,0 +1,347 @@
+{
+  "entities": {
+    "SiteConfig": {
+      "title": "SiteConfig",
+      "description": "Konfigurasi profil anggota dewan, tingkat lembaga (DPRD kab/kota, provinsi, DPR RI, DPD RI), kontak, dan kebijakan privasi.",
+      "type": "object",
+      "properties": {
+        "memberName": { "type": "string", "maxLength": 120 },
+        "brandWordmark": { "type": "string", "maxLength": 60 },
+        "councilLevel": { "type": "string", "enum": ["DPRD Kab/Kota", "DPRD Provinsi", "DPR RI", "DPD RI"] },
+        "factionOrParty": { "type": "string", "maxLength": 100 },
+        "commission": { "type": "string", "maxLength": 120 },
+        "constituencyName": { "type": "string", "maxLength": 120 },
+        "termPeriod": { "type": "string", "maxLength": 40 },
+        "shortBio": { "type": "string", "maxLength": 1200 },
+        "fullBio": { "type": "string", "maxLength": 4000 },
+        "officeAddress": { "type": "string", "maxLength": 300 },
+        "email": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "whatsapp": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberName", "brandWordmark", "councilLevel", "constituencyName"]
+    },
+    "StaffUser": {
+      "title": "StaffUser",
+      "description": "Akun tim internal dengan peran akses dan cakupan wilayah dapil.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 160 },
+        "role": {
+          "type": "string",
+          "enum": ["anggota_dewan", "admin", "tenaga_ahli", "koordinator_wilayah", "relawan_lapangan"]
+        },
+        "regionIds": { "type": "array", "description": "Daftar ID wilayah dapil yang menjadi cakupan (maks 30)." },
+        "twoFactorEnabled": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "email", "role", "active"]
+    },
+    "Region": {
+      "title": "Region",
+      "description": "Struktur wilayah dapil bertingkat melalui parentId (kabupaten/kota hingga kecamatan) beserta angka agregat publik.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 32 },
+        "name": { "type": "string", "maxLength": 120 },
+        "kind": { "type": "string", "enum": ["kabupaten", "kota", "kecamatan", "desa"] },
+        "parentId": { "type": "string", "maxLength": 128 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "aspirationCount": { "type": "number" },
+        "realizedCount": { "type": "number" },
+        "programCount": { "type": "number" },
+        "visitCount": { "type": "number" }
+      },
+      "required": ["code", "name", "kind", "lat", "lng"]
+    },
+    "Visit": {
+      "title": "Visit",
+      "description": "Catatan kunjungan kerja dan kegiatan reses internal.",
+      "type": "object",
+      "properties": {
+        "regionId": { "type": "string", "maxLength": 128 },
+        "regionName": { "type": "string", "maxLength": 120 },
+        "date": { "type": "string", "maxLength": 32 },
+        "kind": { "type": "string", "enum": ["Reses", "Kunjungan Kerja", "Serap Aspirasi", "Monitoring Program"] },
+        "location": { "type": "string", "maxLength": 200 },
+        "report": { "type": "string", "maxLength": 3000 },
+        "attendeesCount": { "type": "number" },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["regionId", "date", "kind", "location", "attendeesCount", "createdByUid"]
+    },
+    "PublicSchedule": {
+      "title": "PublicSchedule",
+      "description": "Jadwal reses dan agenda publik tanpa data pribadi peserta.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 160 },
+        "date": { "type": "string", "maxLength": 32 },
+        "timeRange": { "type": "string", "maxLength": 60 },
+        "regionId": { "type": "string", "maxLength": 128 },
+        "regionName": { "type": "string", "maxLength": 120 },
+        "venue": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["Terjadwal", "Berlangsung", "Selesai"] }
+      },
+      "required": ["title", "date", "timeRange", "regionName", "venue", "status"]
+    },
+    "Aspiration": {
+      "title": "Aspiration",
+      "description": "Data aspirasi warga (berisi PII pelapor, hanya dapat dibaca tim internal sesuai peran dan wilayah).",
+      "type": "object",
+      "properties": {
+        "ticketNumber": { "type": "string", "maxLength": 32, "pattern": "^ASP-\\d{4}-\\d{4}$" },
+        "verifyCode": { "type": "string", "maxLength": 12, "pattern": "^[A-Z0-9]{6}$" },
+        "reporterName": { "type": "string", "maxLength": 120 },
+        "reporterContact": { "type": "string", "maxLength": 120 },
+        "regionId": { "type": "string", "maxLength": 128 },
+        "regionName": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "enum": ["Infrastruktur & Irigasi", "Pendidikan", "Kesehatan", "UMKM & Koperasi", "Pertanian", "Sosial & Lingkungan"] },
+        "title": { "type": "string", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 3000 },
+        "status": {
+          "type": "string",
+          "enum": ["Masuk", "Verifikasi", "Survei", "Diusulkan", "Disetujui", "Ditolak", "Direalisasikan", "Selesai"]
+        },
+        "priority": { "type": "string", "enum": ["Rendah", "Sedang", "Tinggi", "Mendesak"] },
+        "estimatedBudget": { "type": "number" },
+        "assigneeName": { "type": "string", "maxLength": 120 },
+        "source": { "type": "string", "enum": ["Publik", "Reses", "Lapangan"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ticketNumber", "verifyCode", "reporterName", "reporterContact", "regionId", "category", "title", "description", "status", "priority"]
+    },
+    "TicketLookup": {
+      "title": "TicketLookup",
+      "description": "Ringkasan status non-PII untuk pengecekan tiket publik berdasarkan pasangan nomor tiket dan kode verifikasi.",
+      "type": "object",
+      "properties": {
+        "ticketNumber": { "type": "string", "maxLength": 32 },
+        "category": { "type": "string", "maxLength": 80 },
+        "regionName": { "type": "string", "maxLength": 120 },
+        "title": { "type": "string", "maxLength": 160 },
+        "status": {
+          "type": "string",
+          "enum": ["Masuk", "Verifikasi", "Survei", "Diusulkan", "Disetujui", "Ditolak", "Direalisasikan", "Selesai"]
+        },
+        "lastNote": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["ticketNumber", "category", "regionName", "title", "status", "lastNote", "updatedAt"]
+    },
+    "AspirationLog": {
+      "title": "AspirationLog",
+      "description": "Riwayat perubahan status aspirasi (append-only).",
+      "type": "object",
+      "properties": {
+        "aspirationId": { "type": "string", "maxLength": 128 },
+        "ticketNumber": { "type": "string", "maxLength": 32 },
+        "oldStatus": { "type": "string", "maxLength": 40 },
+        "newStatus": { "type": "string", "maxLength": 40 },
+        "note": { "type": "string", "maxLength": 600 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["aspirationId", "oldStatus", "newStatus", "note", "actorName"]
+    },
+    "Volunteer": {
+      "title": "Volunteer",
+      "description": "Data relawan lapangan dan komunitas (sengaja tidak terhubung dengan tabel penerima bantuan).",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 120 },
+        "contact": { "type": "string", "maxLength": 120 },
+        "regionId": { "type": "string", "maxLength": 128 },
+        "regionName": { "type": "string", "maxLength": 120 },
+        "roleTitle": { "type": "string", "maxLength": 80 },
+        "skills": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["Menunggu", "Disetujui", "Nonaktif"] },
+        "approvedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "contact", "regionId", "roleTitle", "skills", "status"]
+    },
+    "BeneficiaryGroup": {
+      "title": "BeneficiaryGroup",
+      "description": "Kelompok masyarakat penerima bantuan (terpisah dari relawan).",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 160 },
+        "kind": { "type": "string", "enum": ["Kelompok Tani", "UMKM", "Koperasi", "Majelis/Komunitas", "Karang Taruna", "Pendidikan"] },
+        "leaderName": { "type": "string", "maxLength": 120 },
+        "regionId": { "type": "string", "maxLength": 128 },
+        "regionName": { "type": "string", "maxLength": 120 },
+        "legalityNumber": { "type": "string", "maxLength": 100 },
+        "memberCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "kind", "leaderName", "regionId", "legalityNumber"]
+    },
+    "GroupMember": {
+      "title": "GroupMember",
+      "description": "Anggota kelompok penerima bantuan dengan NIK tersamar/terenkripsi.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 120 },
+        "nikMasked": { "type": "string", "maxLength": 32 },
+        "nikCiphertext": { "type": "string", "maxLength": 256 },
+        "roleInGroup": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "nikMasked", "nikCiphertext"]
+    },
+    "Program": {
+      "title": "Program",
+      "description": "Program kerja dan sumber anggaran instansi mitra.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 160 },
+        "budgetSource": { "type": "string", "enum": ["APBN", "APBD Provinsi", "APBD Kab/Kota", "CSR/Mitra", "Swadaya"] },
+        "year": { "type": "number" },
+        "agency": { "type": "string", "maxLength": 160 },
+        "allocatedBudget": { "type": "number" }
+      },
+      "required": ["name", "budgetSource", "year", "agency"]
+    },
+    "Assistance": {
+      "title": "Assistance",
+      "description": "Penyaluran bantuan ke kelompok penerima (opsional merujuk aspirationId, tidak pernah merujuk relawan).",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "maxLength": 128 },
+        "groupName": { "type": "string", "maxLength": 160 },
+        "programId": { "type": "string", "maxLength": 128 },
+        "programName": { "type": "string", "maxLength": 160 },
+        "aspirationId": { "type": "string", "maxLength": 128 },
+        "regionId": { "type": "string", "maxLength": 128 },
+        "valueAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["Direncanakan", "Diverifikasi", "Disalurkan", "Selesai"] },
+        "handoverDate": { "type": "string", "maxLength": 32 },
+        "evidenceKey": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "programId", "valueAmount", "status"]
+    },
+    "Post": {
+      "title": "Post",
+      "description": "Artikel berita, laporan kegiatan, dan entri galeri publik.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 200 },
+        "slug": { "type": "string", "maxLength": 180 },
+        "excerpt": { "type": "string", "maxLength": 400 },
+        "body": { "type": "string", "maxLength": 6000 },
+        "kind": { "type": "string", "enum": ["Berita", "Galeri", "Opini"] },
+        "imageUrl": { "type": "string", "maxLength": 300 },
+        "published": { "type": "boolean" },
+        "publishedAt": { "type": "string", "maxLength": 40 },
+        "regionName": { "type": "string", "maxLength": 120 }
+      },
+      "required": ["title", "slug", "excerpt", "body", "kind", "published"]
+    },
+    "CampaignPromise": {
+      "title": "CampaignPromise",
+      "description": "Daftar janji kampanye dan capaian kinerja legislatif.",
+      "type": "object",
+      "properties": {
+        "sector": { "type": "string", "maxLength": 80 },
+        "title": { "type": "string", "maxLength": 160 },
+        "target": { "type": "string", "maxLength": 200 },
+        "realization": { "type": "string", "maxLength": 200 },
+        "progressPercent": { "type": "number" },
+        "status": { "type": "string", "enum": ["Dalam Proses", "Berjalan", "Tercapai"] }
+      },
+      "required": ["sector", "title", "target", "progressPercent", "status"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Catatan jejak audit aktivitas internal tim (append-only).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 120 },
+        "action": { "type": "string", "maxLength": 80 },
+        "objectType": { "type": "string", "maxLength": 80 },
+        "objectId": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userName", "action", "objectType", "summary"]
+    }
+  },
+  "firestore": {
+    "/site_config/{configId}": {
+      "schema": { "$ref": "#/entities/SiteConfig" },
+      "description": "Konfigurasi profil dan situs publik anggota dewan."
+    },
+    "/staff_users/{uid}": {
+      "schema": { "$ref": "#/entities/StaffUser" },
+      "description": "Pengguna internal dengan peran akses dan daftar wilayah tugas."
+    },
+    "/regions/{regionId}": {
+      "schema": { "$ref": "#/entities/Region" },
+      "description": "Data wilayah dapil bertingkat beserta ringkasan angka agregat."
+    },
+    "/visits/{visitId}": {
+      "schema": { "$ref": "#/entities/Visit" },
+      "description": "Laporan kunjungan lapangan dan kegiatan reses internal."
+    },
+    "/public_schedules/{scheduleId}": {
+      "schema": { "$ref": "#/entities/PublicSchedule" },
+      "description": "Jadwal reses publik."
+    },
+    "/aspirations/{aspirationId}": {
+      "schema": { "$ref": "#/entities/Aspiration" },
+      "description": "Aspirasi warga (memuat data kontak pelapor)."
+    },
+    "/ticket_lookups/{lookupKey}": {
+      "schema": { "$ref": "#/entities/TicketLookup" },
+      "description": "Indeks pengecekan tiket publik tanpa PII (hanya get berdasarkan kode)."
+    },
+    "/aspiration_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AspirationLog" },
+      "description": "Riwayat perubahan status aspirasi (append-only)."
+    },
+    "/volunteers/{volunteerId}": {
+      "schema": { "$ref": "#/entities/Volunteer" },
+      "description": "Pendaftaran dan direktori relawan (terpisah dari penerima bantuan)."
+    },
+    "/groups/{groupId}": {
+      "schema": { "$ref": "#/entities/BeneficiaryGroup" },
+      "description": "Kelompok masyarakat penerima bantuan."
+    },
+    "/groups/{groupId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/GroupMember" },
+      "description": "Anggota kelompok penerima bantuan dengan NIK tersamar/terenkripsi."
+    },
+    "/programs/{programId}": {
+      "schema": { "$ref": "#/entities/Program" },
+      "description": "Daftar program kerja dan sumber anggaran."
+    },
+    "/assistances/{assistanceId}": {
+      "schema": { "$ref": "#/entities/Assistance" },
+      "description": "Penyaluran bantuan ke kelompok penerima."
+    },
+    "/posts/{postId}": {
+      "schema": { "$ref": "#/entities/Post" },
+      "description": "Berita, opini, dan galeri dokumentasi."
+    },
+    "/promises/{promiseId}": {
+      "schema": { "$ref": "#/entities/CampaignPromise" },
+      "description": "Janji kampanye dan capaian kinerja legislatif."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Log aktivitas tim internal (append-only)."
+    }
+  }
+}
